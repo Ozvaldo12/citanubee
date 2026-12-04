@@ -8,3 +8,5 @@ out
 
 .vercel
 tsconfig.tsbuildinfo
+
+.env*
