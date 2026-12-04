@@ -1,0 +1,5 @@
+import type { LucideIcon } from "lucide-react";
+export function StatCard({ label, value, helper, icon: Icon, tone = "cyan" }: { label: string; value: string | number; helper?: string; icon: LucideIcon; tone?: "cyan" | "violet" | "green" | "amber" }) {
+  const colors = { cyan: "from-cyan-300/20 text-cyan-200", violet: "from-violet-400/20 text-violet-200", green: "from-emerald-300/20 text-emerald-200", amber: "from-amber-300/20 text-amber-200" };
+  return <article className="glass glass-card relative overflow-hidden"><div className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r ${colors[tone]} to-transparent`}/><div className="mb-5 flex items-center justify-between"><span className="text-sm font-semibold text-slate-300">{label}</span><span className={`grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br ${colors[tone]} to-transparent`}><Icon size={19}/></span></div><div className="font-display text-3xl font-bold tracking-tight">{value}</div>{helper && <p className="mt-2 text-xs text-slate-400">{helper}</p>}</article>;
+}
