@@ -73,6 +73,26 @@ export interface AppointmentActivity {
   processed: boolean;
 }
 
+export interface AppointmentIntegrationDetail {
+  appointment: {
+    id: string;
+    clientId: string;
+    staffId: string;
+    serviceId: string;
+    startAt: string;
+    endAt: string;
+    status: string;
+    notes: string | null;
+  };
+  notifications: Notification[];
+  activity: AppointmentActivity[];
+  integration: {
+    relationalSource: "Supabase PostgreSQL";
+    documentSource: "Firebase Firestore";
+    commonKey: "appointment_id";
+  };
+}
+
 export interface IntegrationOutbox {
   id: string;
   eventType: string;

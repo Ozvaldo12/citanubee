@@ -23,7 +23,11 @@ import { Modal } from "@/components/ui/modal";
 import { Status } from "@/components/ui/status";
 import { StatCard } from "@/components/ui/stat-card";
 import { timeSlots } from "@/lib/mock-data";
-import type { Appointment, AppointmentStatus } from "@/types";
+import type {
+  Appointment,
+  AppointmentIntegrationDetail,
+  AppointmentStatus,
+} from "@/types";
 
 const serviceName = (
   id: string,
@@ -571,8 +575,43 @@ export function ClientAppointments() {
     useDemo();
   const [tab, setTab] = useState<"todas" | AppointmentStatus>("todas");
   const [detail, setDetail] = useState<Appointment | null>(null);
+  const [integration, setIntegration] =
+    useState<AppointmentIntegrationDetail | null>(null);
+  const [integrationLoading, setIntegrationLoading] = useState(false);
+  const [integrationError, setIntegrationError] = useState("");
   const mine = appointments.filter((a) => a.clientId === profile?.id);
   const shown = tab === "todas" ? mine : mine.filter((a) => a.status === tab);
+  const openDetail = async (appointment: Appointment) => {
+    setDetail(appointment);
+    setIntegration(null);
+    setIntegrationError("");
+    setIntegrationLoading(true);
+    try {
+      const response = await fetch(
+        `/api/appointments/${appointment.id}/integration`,
+        { cache: "no-store" },
+      );
+      const payload = (await response.json()) as
+        | AppointmentIntegrationDetail
+        | { error?: string };
+      if (!response.ok || !("appointment" in payload)) {
+        throw new Error(
+          "error" in payload
+            ? payload.error
+            : "No se pudo consultar la integración",
+        );
+      }
+      setIntegration(payload);
+    } catch (error) {
+      setIntegrationError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo consultar la integración",
+      );
+    } finally {
+      setIntegrationLoading(false);
+    }
+  };
   return (
     <div className="grid gap-6">
       <div>
@@ -639,7 +678,7 @@ export function ClientAppointments() {
             <div className="flex gap-2">
               <button
                 className="btn btn-secondary"
-                onClick={() => setDetail(a)}
+                onClick={() => void openDetail(a)}
               >
                 Detalles
               </button>
@@ -668,7 +707,10 @@ export function ClientAppointments() {
       </div>
       <Modal
         open={!!detail}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          setDetail(null);
+          setIntegration(null);
+        }}
         title={`Detalle de ${detail?.id ?? "cita"}`}
         footer={
           <button className="btn btn-secondary" onClick={() => setDetail(null)}>
@@ -693,6 +735,87 @@ export function ClientAppointments() {
             <SummaryRow label="Notas" value={detail.notes || "Sin notas"} />
             <div className="divider" />
             <Status value={detail.status} />
+            <div className="divider" />
+            <section className="rounded-2xl border border-cyan-300/20 bg-cyan-300/[.04] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="eyebrow">Integración verificada</p>
+                  <h3 className="mt-1 font-display font-bold">
+                    PostgreSQL + Firestore
+                  </h3>
+                </div>
+                <code className="rounded-lg bg-black/25 px-2 py-1 text-xs text-cyan-200">
+                  appointment_id: {detail.id}
+                </code>
+              </div>
+              {integrationLoading && (
+                <p className="mt-4 text-sm text-slate-400">
+                  Consultando Supabase y Firestore…
+                </p>
+              )}
+              {integrationError && (
+                <p className="mt-4 text-sm text-rose-300">{integrationError}</p>
+              )}
+              {integration && (
+                <div className="mt-4 grid gap-4">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/[.08] bg-white/[.03] p-3">
+                      <p className="text-xs font-bold text-cyan-200">
+                        Supabase PostgreSQL
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Cita, fecha, servicio y estado
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/[.08] bg-white/[.03] p-3">
+                      <p className="text-xs font-bold text-violet-200">
+                        Firebase Firestore
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {integration.notifications.length} notificación(es) ·{" "}
+                        {integration.activity.length} evento(s)
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Notificaciones e historial
+                    </p>
+                    <div className="mt-2 grid gap-2">
+                      {integration.notifications.map((notification) => (
+                        <div
+                          key={notification.id}
+                          className="rounded-xl bg-white/[.035] p-3 text-sm"
+                        >
+                          <p className="font-semibold">{notification.title}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {notification.message}
+                          </p>
+                        </div>
+                      ))}
+                      {integration.activity.map((event) => (
+                        <div
+                          key={event.id}
+                          className="rounded-xl bg-white/[.035] p-3 text-sm"
+                        >
+                          <p className="font-semibold">{event.action}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {event.actor} · {event.createdAt}
+                          </p>
+                        </div>
+                      ))}
+                      {!integration.notifications.length &&
+                        !integration.activity.length && (
+                          <p className="rounded-xl bg-white/[.035] p-3 text-xs text-slate-400">
+                            Firestore respondió correctamente, sin documentos
+                            asociados a esta cita.
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
         )}
       </Modal>
