@@ -32,7 +32,13 @@ import { Modal } from "@/components/ui/modal";
 import { StatCard } from "@/components/ui/stat-card";
 import { Status } from "@/components/ui/status";
 import { workingHours } from "@/lib/mock-data";
-import type { Appointment, AppointmentStatus, Service, Staff } from "@/types";
+import type {
+  Appointment,
+  AppointmentIntegrationDetail,
+  AppointmentStatus,
+  Service,
+  Staff,
+} from "@/types";
 
 const chartData = [
   { day: "Lun", citas: 12 },
@@ -426,13 +432,22 @@ export function AdminServices() {
   );
 }
 
-type StaffDraft = { name: string; specialty: string; serviceIds: string[] };
+type StaffDraft = {
+  name: string;
+  email: string;
+  phone: string;
+  specialty: string;
+  serviceIds: string[];
+};
 export function AdminEmployees() {
-  const { staff, setStaff, services, toast } = useDemo();
+  const { staff, setStaff, services, toast, refresh } = useDemo();
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [edit, setEdit] = useState<Staff | null>(null);
   const [draft, setDraft] = useState<StaffDraft>({
     name: "",
+    email: "",
+    phone: "",
     specialty: "",
     serviceIds: [],
   });
@@ -440,39 +455,71 @@ export function AdminEmployees() {
     setEdit(s ?? null);
     setDraft(
       s
-        ? { name: s.name, specialty: s.specialty, serviceIds: s.serviceIds }
-        : { name: "", specialty: "", serviceIds: [] },
+        ? {
+            name: s.name,
+            email: "",
+            phone: "",
+            specialty: s.specialty,
+            serviceIds: s.serviceIds,
+          }
+        : {
+            name: "",
+            email: "",
+            phone: "",
+            specialty: "Profesional CitaNube",
+            serviceIds: [],
+          },
     );
     setOpen(true);
   };
-  const save = () => {
+  const save = async () => {
     if (!draft.name) {
       toast("Escribe el nombre del empleado.");
       return;
     }
-    if (edit)
+    if (edit) {
       setStaff((list) =>
         list.map((p) => (p.id === edit.id ? { ...p, ...draft } : p)),
       );
-    else
-      setStaff((list) => [
-        ...list,
-        {
-          id: `stf-${Date.now()}`,
-          profileId: `emp-${Date.now()}`,
-          avatar: draft.name
-            .split(" ")
-            .map((x) => x[0])
-            .join("")
-            .slice(0, 2)
-            .toUpperCase(),
-          active: true,
-          rating: 5,
-          ...draft,
-        },
-      ]);
-    setOpen(false);
-    toast("Equipo actualizado en Supabase.");
+      setOpen(false);
+      toast("Empleado actualizado en Supabase.");
+      return;
+    }
+    if (!draft.email) {
+      toast("Escribe el correo del trabajador.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch("/api/admin/staff", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fullName: draft.name,
+          email: draft.email,
+          phone: draft.phone,
+          serviceIds: draft.serviceIds,
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? "No se pudo crear al trabajador.");
+      }
+      await refresh();
+      setOpen(false);
+      toast("Trabajador creado e invitación enviada por Supabase.");
+    } catch (error) {
+      toast(
+        error instanceof Error
+          ? error.message
+          : "No se pudo crear al trabajador.",
+        "error",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
   return (
     <div className="grid gap-6">
@@ -553,8 +600,12 @@ export function AdminEmployees() {
             >
               Cancelar
             </button>
-            <button className="btn btn-primary" onClick={save}>
-              Guardar
+            <button
+              className="btn btn-primary"
+              onClick={() => void save()}
+              disabled={saving}
+            >
+              {saving ? "Creando cuenta…" : "Guardar"}
             </button>
           </>
         }
@@ -568,6 +619,37 @@ export function AdminEmployees() {
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
           </label>
+          {!edit && (
+            <>
+              <label className="field">
+                <span>Correo electrónico</span>
+                <input
+                  className="input"
+                  type="email"
+                  value={draft.email}
+                  onChange={(e) =>
+                    setDraft({ ...draft, email: e.target.value })
+                  }
+                  placeholder="trabajador@correo.com"
+                />
+              </label>
+              <label className="field">
+                <span>Teléfono</span>
+                <input
+                  className="input"
+                  value={draft.phone}
+                  onChange={(e) =>
+                    setDraft({ ...draft, phone: e.target.value })
+                  }
+                  placeholder="Opcional"
+                />
+              </label>
+              <p className="rounded-xl border border-cyan-300/15 bg-cyan-300/[.04] p-3 text-xs leading-5 text-slate-400">
+                Supabase creará la cuenta con rol staff y enviará al trabajador
+                una invitación para establecer su contraseña.
+              </p>
+            </>
+          )}
           <label className="field">
             <span>Especialidad</span>
             <input
@@ -736,6 +818,10 @@ export function AdminAppointments() {
   const [status, setStatus] = useState("todas");
   const [employee, setEmployee] = useState("todos");
   const [detail, setDetail] = useState<Appointment | null>(null);
+  const [integration, setIntegration] =
+    useState<AppointmentIntegrationDetail | null>(null);
+  const [integrationLoading, setIntegrationLoading] = useState(false);
+  const [integrationError, setIntegrationError] = useState("");
   const shown = useMemo(
     () =>
       appointments.filter(
@@ -749,6 +835,37 @@ export function AdminAppointments() {
       ),
     [appointments, q, status, employee],
   );
+  const openDetail = async (appointment: Appointment) => {
+    setDetail(appointment);
+    setIntegration(null);
+    setIntegrationError("");
+    setIntegrationLoading(true);
+    try {
+      const response = await fetch(
+        `/api/appointments/${appointment.id}/integration`,
+        { cache: "no-store" },
+      );
+      const payload = (await response.json()) as
+        | AppointmentIntegrationDetail
+        | { error?: string };
+      if (!response.ok || !("appointment" in payload)) {
+        throw new Error(
+          "error" in payload
+            ? payload.error
+            : "No se pudo consultar la integración",
+        );
+      }
+      setIntegration(payload);
+    } catch (error) {
+      setIntegrationError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo consultar la integración",
+      );
+    } finally {
+      setIntegrationLoading(false);
+    }
+  };
   return (
     <div className="grid gap-6">
       <div>
@@ -831,7 +948,7 @@ export function AdminAppointments() {
                   <td>
                     <button
                       className="btn btn-secondary min-h-9 px-3"
-                      onClick={() => setDetail(a)}
+                      onClick={() => void openDetail(a)}
                     >
                       Gestionar
                     </button>
@@ -849,7 +966,10 @@ export function AdminAppointments() {
       </section>
       <Modal
         open={!!detail}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          setDetail(null);
+          setIntegration(null);
+        }}
         title={`Gestionar ${detail?.id ?? "cita"}`}
         footer={
           <button className="btn btn-secondary" onClick={() => setDetail(null)}>
@@ -905,6 +1025,87 @@ export function AdminAppointments() {
                 </button>
               ))}
             </div>
+            <div className="divider my-5" />
+            <section className="rounded-2xl border border-cyan-300/20 bg-cyan-300/[.04] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="eyebrow">Integración verificada</p>
+                  <h3 className="mt-1 font-display font-bold">
+                    PostgreSQL + Firestore
+                  </h3>
+                </div>
+                <code className="rounded-lg bg-black/25 px-2 py-1 text-xs text-cyan-200">
+                  appointment_id: {detail.id}
+                </code>
+              </div>
+              {integrationLoading && (
+                <p className="mt-4 text-sm text-slate-400">
+                  Consultando Supabase y Firestore…
+                </p>
+              )}
+              {integrationError && (
+                <p className="mt-4 text-sm text-rose-300">{integrationError}</p>
+              )}
+              {integration && (
+                <div className="mt-4 grid gap-4">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/[.08] bg-white/[.03] p-3">
+                      <p className="text-xs font-bold text-cyan-200">
+                        Supabase PostgreSQL
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Cita y estado: {integration.appointment.status}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/[.08] bg-white/[.03] p-3">
+                      <p className="text-xs font-bold text-violet-200">
+                        Firebase Firestore
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {integration.notifications.length} notificación(es) ·{" "}
+                        {integration.activity.length} evento(s)
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Notificaciones e historial
+                    </p>
+                    <div className="mt-2 grid gap-2">
+                      {integration.notifications.map((notification) => (
+                        <div
+                          key={notification.id}
+                          className="rounded-xl bg-white/[.035] p-3 text-sm"
+                        >
+                          <p className="font-semibold">{notification.title}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {notification.message}
+                          </p>
+                        </div>
+                      ))}
+                      {integration.activity.map((event) => (
+                        <div
+                          key={event.id}
+                          className="rounded-xl bg-white/[.035] p-3 text-sm"
+                        >
+                          <p className="font-semibold">{event.action}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {event.actor} · {event.createdAt}
+                          </p>
+                        </div>
+                      ))}
+                      {!integration.notifications.length &&
+                        !integration.activity.length && (
+                          <p className="rounded-xl bg-white/[.035] p-3 text-xs text-slate-400">
+                            Firestore respondió correctamente, sin documentos
+                            asociados a esta cita.
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
         )}
       </Modal>
