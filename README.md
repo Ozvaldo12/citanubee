@@ -4,12 +4,12 @@ Sistema de citas para barbería construido con Next.js 16, TypeScript, Tailwind 
 
 ## Estado de integraciones
 
-- Supabase Auth: login, registro, confirmación por correo, recuperación y cambio de contraseña.
+- Supabase Auth: login, registro directo de clientes, alta administrativa de empleados, recuperación y cambio de contraseña.
 - Supabase PostgreSQL: perfiles, servicios, equipo, citas y outbox.
 - RLS: políticas por rol preparadas en `supabase/migrations/202611270001_citanube_auth_rls.sql`.
-- Firebase: notificaciones e historial de actividad continúan pendientes.
+- Firebase: notificaciones e historial de actividad vinculados por `appointment_id`.
 
-La aplicación usa únicamente la clave **publishable** en el navegador. No necesita ni debe exponer una clave `service_role` o secret.
+La clave **publishable** es la única credencial expuesta al navegador. La clave secreta se usa exclusivamente en Route Handlers del servidor para crear cuentas confirmadas y asignar roles protegidos; nunca debe llevar el prefijo `NEXT_PUBLIC_` ni subirse a Git.
 
 ## Configuración
 
@@ -24,6 +24,8 @@ La aplicación usa únicamente la clave **publishable** en el navegador. No nece
    ```env
    NEXT_PUBLIC_SUPABASE_URL=https://tu-proyecto.supabase.co
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=tu-clave-publicable
+   SUPABASE_SERVICE_ROLE_KEY=tu-clave-secreta-del-servidor
+   NEXT_PUBLIC_SITE_URL=http://localhost:3000
    ```
 
 3. Ejecuta la migración RLS desde el SQL Editor de Supabase o con Supabase CLI.
@@ -38,7 +40,7 @@ La aplicación usa únicamente la clave **publishable** en el navegador. No nece
 
 ## Primer administrador
 
-Todos los registros públicos se crean correctamente con rol `client`. Después de registrar y confirmar la primera cuenta administrativa, asígnale el rol desde el SQL Editor:
+Todos los registros públicos se crean confirmados con rol `client`, sin enviar correo. Después de registrar la primera cuenta administrativa, asígnale el rol desde el SQL Editor:
 
 ```sql
 update public.profiles
@@ -46,19 +48,7 @@ set role = 'admin'
 where id = (select id from auth.users where email = 'correo-del-admin@dominio.com');
 ```
 
-Para un barbero, usa el rol `staff` y crea su fila relacionada:
-
-```sql
-update public.profiles
-set role = 'staff'
-where id = (select id from auth.users where email = 'barbero@dominio.com');
-
-insert into public.staff (profile_id)
-select id from auth.users where email = 'barbero@dominio.com'
-on conflict (profile_id) do nothing;
-```
-
-Después asigna servicios en `staff_services` y horarios en `working_hours`.
+Los empleados se crean desde `/admin/empleados`. El servidor confirma la cuenta, asigna `app_metadata.role = staff`, sincroniza `profiles.role`, crea la fila de `staff` y asocia sus servicios sin enviar correos.
 
 ## Rutas
 

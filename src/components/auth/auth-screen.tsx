@@ -90,29 +90,37 @@ export function AuthScreen({ mode }: { mode: Mode }) {
       return;
     }
     if (mode === "register") {
-      const { data, error } = await supabase.auth.signUp({
-        email: form.email,
-        password: form.password,
-        options: {
-          data: { full_name: form.name, phone: form.phone },
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
-        },
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fullName: form.name,
+          email: form.email,
+          phone: form.phone,
+          password: form.password,
+        }),
       });
-      if (error) {
-        setMessage({ text: error.message });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      if (!response.ok) {
+        setMessage({ text: payload.error ?? "No se pudo crear la cuenta." });
         setLoading(false);
         return;
       }
-      if (data.session) {
-        router.replace("/cliente");
-        router.refresh();
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: form.email,
+        password: form.password,
+      });
+      if (signInError) {
+        setMessage({
+          text: "La cuenta fue creada, pero no se pudo iniciar sesión automáticamente. Intenta entrar desde el inicio de sesión.",
+        });
+        setLoading(false);
         return;
       }
-      setMessage({
-        text: "Cuenta creada. Revisa tu correo para confirmar el acceso.",
-        ok: true,
-      });
-      setLoading(false);
+      router.replace("/cliente");
+      router.refresh();
       return;
     }
     const { error } = await supabase.auth.resetPasswordForEmail(form.email, {

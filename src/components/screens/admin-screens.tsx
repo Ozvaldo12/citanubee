@@ -436,6 +436,8 @@ type StaffDraft = {
   name: string;
   email: string;
   phone: string;
+  password: string;
+  confirm: string;
   specialty: string;
   serviceIds: string[];
 };
@@ -448,6 +450,8 @@ export function AdminEmployees() {
     name: "",
     email: "",
     phone: "",
+    password: "",
+    confirm: "",
     specialty: "",
     serviceIds: [],
   });
@@ -459,6 +463,8 @@ export function AdminEmployees() {
             name: s.name,
             email: "",
             phone: "",
+            password: "",
+            confirm: "",
             specialty: s.specialty,
             serviceIds: s.serviceIds,
           }
@@ -466,6 +472,8 @@ export function AdminEmployees() {
             name: "",
             email: "",
             phone: "",
+            password: "",
+            confirm: "",
             specialty: "Profesional CitaNube",
             serviceIds: [],
           },
@@ -489,6 +497,14 @@ export function AdminEmployees() {
       toast("Escribe el correo del trabajador.", "error");
       return;
     }
+    if (draft.password.length < 8) {
+      toast("La contraseña debe tener al menos 8 caracteres.", "error");
+      return;
+    }
+    if (draft.password !== draft.confirm) {
+      toast("Las contraseñas no coinciden.", "error");
+      return;
+    }
     setSaving(true);
     try {
       const response = await fetch("/api/admin/staff", {
@@ -498,6 +514,7 @@ export function AdminEmployees() {
           fullName: draft.name,
           email: draft.email,
           phone: draft.phone,
+          password: draft.password,
           serviceIds: draft.serviceIds,
         }),
       });
@@ -509,7 +526,7 @@ export function AdminEmployees() {
       }
       await refresh();
       setOpen(false);
-      toast("Trabajador creado e invitación enviada por Supabase.");
+      toast("Cuenta creada con rol staff. No se envió ningún correo.");
     } catch (error) {
       toast(
         error instanceof Error
@@ -644,9 +661,35 @@ export function AdminEmployees() {
                   placeholder="Opcional"
                 />
               </label>
+              <label className="field">
+                <span>Contraseña inicial</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={draft.password}
+                  onChange={(e) =>
+                    setDraft({ ...draft, password: e.target.value })
+                  }
+                  placeholder="Mínimo 8 caracteres"
+                  autoComplete="new-password"
+                />
+              </label>
+              <label className="field">
+                <span>Confirmar contraseña</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={draft.confirm}
+                  onChange={(e) =>
+                    setDraft({ ...draft, confirm: e.target.value })
+                  }
+                  placeholder="Repite la contraseña"
+                  autoComplete="new-password"
+                />
+              </label>
               <p className="rounded-xl border border-cyan-300/15 bg-cyan-300/[.04] p-3 text-xs leading-5 text-slate-400">
-                Supabase creará la cuenta con rol staff y enviará al trabajador
-                una invitación para establecer su contraseña.
+                La cuenta quedará activa inmediatamente con rol staff. Entrega
+                estas credenciales al trabajador; Supabase no enviará correos.
               </p>
             </>
           )}
@@ -846,8 +889,7 @@ export function AdminAppointments() {
         { cache: "no-store" },
       );
       const payload = (await response.json()) as
-        | AppointmentIntegrationDetail
-        | { error?: string };
+        AppointmentIntegrationDetail | { error?: string };
       if (!response.ok || !("appointment" in payload)) {
         throw new Error(
           "error" in payload
