@@ -1,0 +1,12 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // CitaNube accede a Firestore únicamente desde sus Route Handlers,
+    // después de validar la sesión y el rol con Supabase. Las cuentas de
+    // servicio usan IAM y no dependen de estas reglas del SDK cliente.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

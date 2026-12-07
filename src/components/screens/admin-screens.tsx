@@ -856,7 +856,13 @@ export function AdminSchedules() {
 }
 
 export function AdminAppointments() {
-  const { appointments, services, staff, updateAppointment } = useDemo();
+  const {
+    appointments,
+    services,
+    staff,
+    updateAppointment,
+    deleteAppointment,
+  } = useDemo();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("todas");
   const [employee, setEmployee] = useState("todos");
@@ -1014,9 +1020,34 @@ export function AdminAppointments() {
         }}
         title={`Gestionar ${detail?.id ?? "cita"}`}
         footer={
-          <button className="btn btn-secondary" onClick={() => setDetail(null)}>
-            Cerrar
-          </button>
+          <>
+            {detail && (
+              <button
+                className="btn border-rose-300/25 bg-rose-300/10 text-rose-200 hover:bg-rose-300/15"
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      "¿Eliminar definitivamente esta cita de Supabase y Firestore?",
+                    )
+                  )
+                    return;
+                  if (await deleteAppointment(detail.id)) {
+                    setDetail(null);
+                    setIntegration(null);
+                  }
+                }}
+              >
+                <Trash2 size={16} />
+                Eliminar en ambos motores
+              </button>
+            )}
+            <button
+              className="btn btn-secondary"
+              onClick={() => setDetail(null)}
+            >
+              Cerrar
+            </button>
+          </>
         }
       >
         {detail && (
@@ -1156,15 +1187,53 @@ export function AdminAppointments() {
 }
 
 export function AdminActivity() {
-  const { outbox, activity } = useDemo();
+  const { outbox, activity, refresh, toast } = useDemo();
+  const [processing, setProcessing] = useState(false);
+  const processPending = async () => {
+    setProcessing(true);
+    try {
+      const response = await fetch("/api/integrations/process", {
+        method: "POST",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        processed?: number;
+        failed?: number;
+      };
+      if (!response.ok)
+        throw new Error(payload.error ?? "No se pudo sincronizar.");
+      await refresh();
+      toast(
+        `Sincronización terminada: ${payload.processed ?? 0} procesados, ${payload.failed ?? 0} con error.`,
+        payload.failed ? "error" : "ok",
+      );
+    } catch (error) {
+      toast(
+        error instanceof Error ? error.message : "No se pudo sincronizar.",
+        "error",
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
   return (
     <div className="grid gap-6">
-      <div>
-        <p className="eyebrow mb-2">Integraciones activas</p>
-        <h1 className="page-title">Actividad y sincronización</h1>
-        <p className="mt-2 text-slate-400">
-          Auditoría real de Firestore y eventos generados en Supabase.
-        </p>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <p className="eyebrow mb-2">Integraciones activas</p>
+          <h1 className="page-title">Actividad y sincronización</h1>
+          <p className="mt-2 text-slate-400">
+            Auditoría real de Firestore y eventos generados en Supabase.
+          </p>
+        </div>
+        <button
+          className="btn btn-primary"
+          disabled={processing}
+          onClick={() => void processPending()}
+        >
+          <RefreshCw size={17} className={processing ? "animate-spin" : ""} />
+          {processing ? "Sincronizando…" : "Procesar pendientes"}
+        </button>
       </div>
       <DemoNotice />
       <div className="grid gap-4 md:grid-cols-2">
@@ -1265,8 +1334,9 @@ export function AdminActivity() {
           <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-200/10 bg-amber-300/[.05] p-4 text-sm text-amber-100">
             <ShieldAlert size={18} className="mt-0.5 shrink-0" />
             <p>
-              Supabase y Firebase ya están conectados. Los eventos pendientes
-              aún requieren que el procesador de integración los confirme.
+              Los cambios nuevos se procesan automáticamente. Este control
+              permite reintentar eventos pendientes cuando Firebase no estuvo
+              disponible.
             </p>
           </div>
         </section>

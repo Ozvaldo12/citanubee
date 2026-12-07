@@ -47,6 +47,11 @@ const configs = {
     nav: [
       { href: "/empleado", label: "Inicio", icon: LayoutDashboard },
       { href: "/empleado/citas", label: "Mis citas", icon: CalendarDays },
+      {
+        href: "/empleado/notificaciones",
+        label: "Notificaciones",
+        icon: Bell,
+      },
       { href: "/empleado/horario", label: "Mi horario", icon: Clock3 },
     ],
   },

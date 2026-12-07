@@ -21,6 +21,15 @@ export type FirestoreValue = {
   arrayValue?: { values?: FirestoreValue[] };
 };
 
+export type FirestoreInput =
+  | string
+  | number
+  | boolean
+  | null
+  | Date
+  | FirestoreInput[]
+  | { [key: string]: FirestoreInput | undefined };
+
 export type FirestoreDocument = {
   name: string;
   fields?: Record<string, FirestoreValue>;
@@ -40,14 +49,18 @@ function serviceAccount() {
     throw new Error("Falta configurar la cuenta de servicio de Firebase.");
   }
 
-  const parsed = JSON.parse(inline ?? readFileSync(path!, "utf8")) as ServiceAccount;
+  const parsed = JSON.parse(
+    inline ?? readFileSync(path!, "utf8"),
+  ) as ServiceAccount;
   if (
     !parsed.project_id ||
     !parsed.client_email ||
     !parsed.private_key ||
     parsed.project_id !== "citanube"
   ) {
-    throw new Error("La cuenta de servicio de Firebase no pertenece a CitaNube.");
+    throw new Error(
+      "La cuenta de servicio de Firebase no pertenece a CitaNube.",
+    );
   }
 
   accountCache = parsed;
@@ -104,7 +117,9 @@ async function accessToken() {
     error_description?: string;
   };
   if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description ?? "Firebase rechazó la cuenta de servicio.");
+    throw new Error(
+      payload.error_description ?? "Firebase rechazó la cuenta de servicio.",
+    );
   }
 
   tokenCache = {
@@ -133,7 +148,9 @@ async function firestoreFetch(path: string, init?: RequestInit) {
     const payload = (await response.json().catch(() => null)) as {
       error?: { message?: string };
     } | null;
-    throw new Error(payload?.error?.message ?? `Firestore respondió ${response.status}.`);
+    throw new Error(
+      payload?.error?.message ?? `Firestore respondió ${response.status}.`,
+    );
   }
   return response;
 }
@@ -158,18 +175,24 @@ export async function queryDocuments(
       },
     }),
   });
-  const rows = (await response.json()) as Array<{ document?: FirestoreDocument }>;
+  const rows = (await response.json()) as Array<{
+    document?: FirestoreDocument;
+  }>;
   return rows.flatMap((row) => (row.document ? [row.document] : []));
 }
 
 export async function listDocuments(collectionId: string) {
   const response = await firestoreFetch(`/${collectionId}?pageSize=100`);
-  const payload = (await response.json()) as { documents?: FirestoreDocument[] };
+  const payload = (await response.json()) as {
+    documents?: FirestoreDocument[];
+  };
   return payload.documents ?? [];
 }
 
 export async function getDocument(collectionId: string, id: string) {
-  const response = await firestoreFetch(`/${collectionId}/${encodeURIComponent(id)}`);
+  const response = await firestoreFetch(
+    `/${collectionId}/${encodeURIComponent(id)}`,
+  );
   return (await response.json()) as FirestoreDocument;
 }
 
@@ -188,6 +211,74 @@ export async function updateBooleanField(
       }),
     },
   );
+}
+
+function toFirestoreValue(value: FirestoreInput): FirestoreValue {
+  if (value === null) return { nullValue: null };
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "number") {
+    return Number.isInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(toFirestoreValue) } };
+  }
+  return {
+    mapValue: {
+      fields: Object.fromEntries(
+        Object.entries(value).flatMap(([key, nested]) =>
+          nested === undefined ? [] : [[key, toFirestoreValue(nested)]],
+        ),
+      ),
+    },
+  };
+}
+
+function encodeFields(fields: Record<string, FirestoreInput>) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [
+      key,
+      toFirestoreValue(value),
+    ]),
+  );
+}
+
+export async function setDocument(
+  collectionId: string,
+  id: string,
+  fields: Record<string, FirestoreInput>,
+) {
+  const response = await firestoreFetch(
+    `/${collectionId}/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ fields: encodeFields(fields) }),
+    },
+  );
+  return (await response.json()) as FirestoreDocument;
+}
+
+export async function deleteDocument(collectionId: string, id: string) {
+  await firestoreFetch(`/${collectionId}/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function deleteDocumentsByQuery(
+  collectionId: string,
+  fieldPath: string,
+  stringValue: string,
+) {
+  const documents = await queryDocuments(collectionId, fieldPath, stringValue);
+  await Promise.all(
+    documents.map((document) =>
+      deleteDocument(collectionId, documentId(document)),
+    ),
+  );
+  return documents.map(documentId);
 }
 
 export function documentId(document: FirestoreDocument) {

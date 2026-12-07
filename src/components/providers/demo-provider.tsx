@@ -44,6 +44,7 @@ type DemoContextValue = {
   refresh: () => Promise<void>;
   createAppointment: (input: BookingInput) => Promise<boolean>;
   updateAppointment: (id: string, status: AppointmentStatus) => Promise<void>;
+  deleteAppointment: (id: string) => Promise<boolean>;
   setServices: React.Dispatch<React.SetStateAction<Service[]>>;
   setStaff: React.Dispatch<React.SetStateAction<Staff[]>>;
   updateProfile: (fullName: string, phone: string) => Promise<boolean>;
@@ -146,15 +147,18 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           )
           .catch(() => ({ notifications: [] }))
       : Promise.resolve({ notifications: [] as Notification[] });
-    const firebaseActivity = currentProfile?.role === "admin"
-      ? fetch("/api/firebase?resource=activity", { cache: "no-store" })
-          .then(async (response) =>
-            response.ok
-              ? ((await response.json()) as { activity: AppointmentActivity[] })
-              : { activity: [] },
-          )
-          .catch(() => ({ activity: [] }))
-      : Promise.resolve({ activity: [] as AppointmentActivity[] });
+    const firebaseActivity =
+      currentProfile?.role === "admin"
+        ? fetch("/api/firebase?resource=activity", { cache: "no-store" })
+            .then(async (response) =>
+              response.ok
+                ? ((await response.json()) as {
+                    activity: AppointmentActivity[];
+                  })
+                : { activity: [] },
+            )
+            .catch(() => ({ activity: [] }))
+        : Promise.resolve({ activity: [] as AppointmentActivity[] });
 
     const [
       serviceResult,
@@ -163,28 +167,27 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       outboxResult,
       notificationResult,
       activityResult,
-    ] =
-      await Promise.all([
-        supabase.from("services").select("*").order("name"),
-        supabase.rpc("get_staff_directory", {
-          include_inactive: currentProfile?.role === "admin",
-        }),
-        user
-          ? supabase
-              .from("appointments")
-              .select("*")
-              .order("start_at", { ascending: false })
-          : Promise.resolve({ data: [], error: null }),
-        currentProfile?.role === "admin"
-          ? supabase
-              .from("integration_outbox")
-              .select("*")
-              .order("sequence", { ascending: false })
-              .limit(50)
-          : Promise.resolve({ data: [], error: null }),
-        firebaseNotifications,
-        firebaseActivity,
-      ]);
+    ] = await Promise.all([
+      supabase.from("services").select("*").order("name"),
+      supabase.rpc("get_staff_directory", {
+        include_inactive: currentProfile?.role === "admin",
+      }),
+      user
+        ? supabase
+            .from("appointments")
+            .select("*")
+            .order("start_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+      currentProfile?.role === "admin"
+        ? supabase
+            .from("integration_outbox")
+            .select("*")
+            .order("sequence", { ascending: false })
+            .limit(50)
+        : Promise.resolve({ data: [], error: null }),
+      firebaseNotifications,
+      firebaseActivity,
+    ]);
 
     if (serviceResult.data)
       setServicesState(
@@ -266,58 +269,90 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
 
   const createAppointment = useCallback(
     async (input: BookingInput) => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        toast("Inicia sesión para reservar.", "error");
-        return false;
-      }
       const start = new Date(`${input.date}T${input.time}:00`);
       const end = new Date(start.getTime() + input.duration * 60_000);
-      const { error } = await supabase.from("appointments").insert({
-        client_id: user.id,
-        staff_id: input.staffId,
-        service_id: input.serviceId,
-        start_at: start.toISOString(),
-        end_at: end.toISOString(),
-        status: "scheduled",
-        notes: input.notes || null,
-        last_changed_by: user.id,
+      const response = await fetch("/api/appointments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          staffId: input.staffId,
+          serviceId: input.serviceId,
+          startAt: start.toISOString(),
+          endAt: end.toISOString(),
+          notes: input.notes,
+        }),
       });
-      if (error) {
-        toast(
-          error.code === "23P01"
-            ? "Ese horario acaba de ocuparse. Elige otro."
-            : `No se pudo reservar: ${error.message}`,
-          "error",
-        );
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        integration?: { failed?: number };
+      };
+      if (!response.ok) {
+        toast(payload.error ?? "No se pudo crear la reserva.", "error");
         return false;
       }
       await refresh();
-      toast("Reserva creada correctamente.");
+      toast(
+        payload.integration?.failed
+          ? "Reserva creada; la sincronización con Firebase quedó pendiente."
+          : "Reserva creada y sincronizada con Firebase.",
+        payload.integration?.failed ? "error" : "ok",
+      );
       return true;
     },
-    [refresh, supabase, toast],
+    [refresh, toast],
   );
 
   const updateAppointment = useCallback(
     async (id: string, status: AppointmentStatus) => {
-      const { error } = await supabase.rpc("update_appointment_status", {
-        p_appointment_id: id,
-        p_status: toDbStatus(status),
+      const response = await fetch(`/api/appointments/${id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: toDbStatus(status) }),
       });
-      if (error)
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        integration?: { failed?: number };
+      };
+      if (!response.ok) {
         return toast(
-          `No se pudo actualizar la cita: ${error.message}`,
+          payload.error ?? "No se pudo actualizar la cita.",
           "error",
         );
-      setAppointments((items) =>
-        items.map((item) => (item.id === id ? { ...item, status } : item)),
+      }
+      await refresh();
+      toast(
+        payload.integration?.failed
+          ? `La cita cambió a ${status}; Firebase quedó pendiente.`
+          : `La cita cambió a ${status} en Supabase y Firebase.`,
+        payload.integration?.failed ? "error" : "ok",
       );
-      toast(`La cita cambió a ${status}.`);
     },
-    [supabase, toast],
+    [refresh, toast],
+  );
+
+  const deleteAppointment = useCallback(
+    async (id: string) => {
+      const response = await fetch(`/api/appointments/${id}`, {
+        method: "DELETE",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        integration?: { failed?: number };
+      };
+      if (!response.ok) {
+        toast(payload.error ?? "No se pudo eliminar la cita.", "error");
+        return false;
+      }
+      await refresh();
+      toast(
+        payload.integration?.failed
+          ? "Cita eliminada de Supabase; limpieza de Firebase pendiente."
+          : "Cita eliminada de Supabase y Firestore.",
+        payload.integration?.failed ? "error" : "ok",
+      );
+      return true;
+    },
+    [refresh, toast],
   );
 
   const syncServices = useCallback(
@@ -495,14 +530,20 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         toast(payload?.error ?? "No se pudo actualizar Firebase.", "error");
         return;
       }
-      const { updatedIds } = (await response.json()) as { updatedIds: string[] };
+      const { updatedIds } = (await response.json()) as {
+        updatedIds: string[];
+      };
       const updated = new Set(updatedIds);
       setNotifications((items) =>
         items.map((item) =>
           updated.has(item.id) ? { ...item, read: true } : item,
         ),
       );
-      toast(id ? "Notificación marcada como leída." : "Notificaciones actualizadas.");
+      toast(
+        id
+          ? "Notificación marcada como leída."
+          : "Notificaciones actualizadas.",
+      );
     },
     [toast],
   );
@@ -520,6 +561,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       refresh,
       createAppointment,
       updateAppointment,
+      deleteAppointment,
       setServices,
       setStaff,
       updateProfile,
@@ -539,6 +581,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       refresh,
       createAppointment,
       updateAppointment,
+      deleteAppointment,
       setServices,
       setStaff,
       updateProfile,
